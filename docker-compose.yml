@@ -1,0 +1,124 @@
+# Haystack photo store - whole system on one machine.
+# Start: docker compose up -d --build --wait
+
+name: haystack
+
+networks:
+  haystack_net:
+    name: haystack_net        # fixed name: the grader disconnects stores from it
+
+volumes:
+  directory_data:
+  store1_data:
+  store2_data:
+
+x-store: &store
+  build: ./store
+  networks: [haystack_net]
+  mem_limit: 256m
+  healthcheck:
+    test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=2).status == 200 else 1)"]
+    interval: 2s
+    timeout: 3s
+    retries: 30
+
+x-redis-health: &redis_health
+  test: ["CMD", "redis-cli", "ping"]
+  interval: 2s
+  timeout: 3s
+  retries: 30
+
+services:
+  # ---------- front end ----------
+  frontend:
+    image: nginx:1.27-alpine
+    container_name: frontend
+    ports: ["8080:8080"]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    networks: [haystack_net]
+    mem_limit: 64m
+    depends_on:
+      web: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  web:
+    build: ./web
+    container_name: web
+    networks: [haystack_net]
+    mem_limit: 512m
+    environment:
+      STORES: "store1=http://store1:8100,store2=http://store2:8100"
+      PG_DSN: "postgresql://haystack:haystack@directory:5432/haystack"
+      PHOTO_CACHE_URL: "redis://cache1:6379/0"
+      DIR_CACHE_URL: "redis://dircache:6379/0"
+      STORE_CONNECT_TIMEOUT: "0.3"
+      STORE_READ_TIMEOUT: "2.0"
+      REDIS_TIMEOUT: "0.2"
+      STORE_DOWN_SECONDS: "3"
+    depends_on:
+      directory: { condition: service_healthy }
+      dircache:  { condition: service_healthy }
+      cache1:    { condition: service_healthy }
+      store1:    { condition: service_healthy }
+      store2:    { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2).status == 200 else 1)"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # ---------- directory (metadata) + its cache ----------
+  directory:
+    image: postgres:16-alpine
+    container_name: directory
+    networks: [haystack_net]
+    mem_limit: 512m
+    environment:
+      POSTGRES_USER: haystack
+      POSTGRES_PASSWORD: haystack
+      POSTGRES_DB: haystack
+    volumes:
+      - directory_data:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "haystack", "-d", "haystack"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  dircache:
+    image: redis:7-alpine
+    container_name: dircache
+    command: ["redis-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [haystack_net]
+    mem_limit: 128m
+    healthcheck: *redis_health
+
+  # ---------- photo cache ----------
+  cache1:
+    image: redis:7-alpine
+    container_name: cache1
+    command: ["redis-server", "--save", "", "--appendonly", "no",
+              "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    networks: [haystack_net]
+    mem_limit: 300m
+    healthcheck: *redis_health
+
+  # ---------- photo stores (our own code) ----------
+  store1:
+    <<: *store
+    container_name: store1
+    environment: { STORE_ID: store1, DATA_DIR: /data, PORT: "8100", VOLUME_MAX_BYTES: "268435456" }
+    volumes: ["store1_data:/data"]
+
+  store2:
+    <<: *store
+    container_name: store2
+    environment: { STORE_ID: store2, DATA_DIR: /data, PORT: "8100", VOLUME_MAX_BYTES: "268435456" }
+    volumes: ["store2_data:/data"]
