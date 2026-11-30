@@ -57,7 +57,7 @@ services:
       PHOTO_CACHE_URL: "redis://cache1:6379/0"
       DIR_CACHE_URL: "redis://dircache:6379/0"
       STORE_CONNECT_TIMEOUT: "0.3"
-      STORE_READ_TIMEOUT: "2.0"
+      STORE_READ_TIMEOUT: "1.0"
       REDIS_TIMEOUT: "0.2"
       STORE_DOWN_SECONDS: "3"
     depends_on:
