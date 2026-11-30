@@ -7,11 +7,16 @@ Every REPAIR_INTERVAL seconds:
 """
 import asyncio
 
+from prometheus_client import Gauge
+
 import config
 from directory import Directory
 from stores import StoreClient
 
 SIZES = ("full", "thumb")
+
+PENDING = Gauge("haystack_pending_repairs",
+                "Replicas a store still has to receive (copy) or apply (delete)", ["kind"])
 
 
 async def _copy(stores: StoreClient, photo_id: str, target: str, sources: list[str]) -> bool:
@@ -54,6 +59,9 @@ async def repair_loop(directory: Directory, stores: StoreClient) -> None:
     while True:
         try:
             await repair_once(directory, stores)
+            copies, deletes = await directory.pending_counts()
+            PENDING.labels("copy").set(copies)
+            PENDING.labels("delete").set(deletes)
         except Exception as e:                           # never let the loop die
             print(f"[repair] error: {type(e).__name__}: {e}", flush=True)
         await asyncio.sleep(config.REPAIR_INTERVAL)

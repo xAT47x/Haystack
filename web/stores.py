@@ -59,10 +59,17 @@ class StoreClient:
 
     # ---------------------------------------------------------- operations
     async def put(self, name: str, photo_id: str, size: str, data: bytes) -> bool:
+        url = f"{self.urls[name]}/needles/{photo_id}/{size}"
+        timeout = httpx.Timeout(config.STORE_WRITE_TIMEOUT, connect=config.STORE_CONNECT_TIMEOUT)
         try:
-            r = await self.http.put(f"{self.urls[name]}/needles/{photo_id}/{size}", content=data,
-                                    timeout=httpx.Timeout(config.STORE_WRITE_TIMEOUT,
-                                                          connect=config.STORE_CONNECT_TIMEOUT))
+            try:
+                r = await self.http.put(url, content=data, timeout=timeout)
+            except (httpx.ConnectError, httpx.ReadError, httpx.WriteError,
+                    httpx.RemoteProtocolError):
+                # A kept-alive connection to a store that was restarted or recreated (new IP)
+                # is dead; httpx drops it, so one immediate retry opens a fresh connection.
+                # Writes are safe to retry: the newer needle simply wins.
+                r = await self.http.put(url, content=data, timeout=timeout)
         except httpx.HTTPError as e:
             STORE_REQUESTS.labels(name, "put", "error").inc()
             self.mark_down(name, f"put: {type(e).__name__}")

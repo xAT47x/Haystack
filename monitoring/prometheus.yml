@@ -1,0 +1,12 @@
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: web
+    static_configs:
+      - targets: ["web:8000"]
+
+  - job_name: stores
+    static_configs:
+      - targets: ["store1:8100", "store2:8100"]

@@ -92,6 +92,12 @@ class Directory:
                 "ON CONFLICT DO NOTHING", photo_id, store)
 
     # ---------------------------------------------------------- repair queues
+    async def pending_counts(self) -> tuple[int, int]:
+        row = await self.pool.fetchrow(
+            "SELECT (SELECT count(*) FROM pending_copies) AS copies, "
+            "(SELECT count(*) FROM pending_deletes) AS deletes")
+        return row["copies"], row["deletes"]
+
     async def pending_deletes(self, limit: int = 200):
         return await self.pool.fetch(
             "SELECT photo_id, store FROM pending_deletes LIMIT $1", limit)
